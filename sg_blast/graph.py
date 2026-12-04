@@ -1,0 +1,102 @@
+"""Directed Security Group reachability graph & BFS attack-path solver."""
+
+from collections import deque
+from dataclasses import dataclass
+from .parser import Rule, SecurityGroup
+
+
+@dataclass
+class ExposurePath:
+    target_sg: str
+    target_name: str
+    sensitive_port: int
+    hops: list[dict]
+
+    @property
+    def depth(self) -> int:
+        return len(self.hops)
+
+
+def port_in_rule(port: int, rule: Rule) -> bool:
+    if rule.protocol == "-1":
+        return True
+    if rule.from_port == 0 and rule.to_port == 0 and rule.protocol == "-1":
+        return True
+    return rule.from_port <= port <= rule.to_port
+
+
+def port_range_label(rule: Rule) -> str:
+    if rule.protocol == "-1":
+        return "ALL"
+    if rule.from_port == rule.to_port:
+        return f"{rule.protocol}/{rule.from_port}"
+    return f"{rule.protocol}/{rule.from_port}-{rule.to_port}"
+
+
+def find_exposure_paths(
+    groups: list[SecurityGroup],
+    entry_cidr: str = "0.0.0.0/0",
+    sensitive_ports: set[int] | None = None,
+    max_depth: int = 6,
+) -> list[ExposurePath]:
+    """Find shortest multi-hop paths from `entry_cidr` to sensitive ports across SGs."""
+    if sensitive_ports is None:
+        sensitive_ports = {22, 3389, 5432, 3306, 6379, 27017}
+
+    by_id = {g.sg_id: g for g in groups}
+
+    # Build outbound SG adjacency: src_sg -> list of (dst_sg, rule)
+    sg_edges: dict[str, list[tuple[str, Rule]]] = {g.sg_id: [] for g in groups}
+    for g in groups:
+        for rule in g.ingress:
+            for src in rule.source_sgs:
+                if src in sg_edges:
+                    sg_edges[src].append((g.sg_id, rule))
+
+    # Queue entries: (current_sg_id, path_hops)
+    queue: deque[tuple[str, list[dict]]] = deque()
+    visited_best: dict[str, int] = {}
+
+    for g in groups:
+        for rule in g.ingress:
+            if entry_cidr in rule.cidrs or (entry_cidr == "0.0.0.0/0" and "::/0" in rule.cidrs):
+                hop = {"from": entry_cidr, "to": g.sg_id, "ports": port_range_label(rule), "rule": rule}
+                queue.append((g.sg_id, [hop]))
+                visited_best[g.sg_id] = 1
+
+    findings: list[ExposurePath] = []
+    seen_targets: set[tuple[str, int]] = set()
+
+    while queue:
+        cur_id, path = queue.popleft()
+        cur_sg = by_id[cur_id]
+        last_rule: Rule = path[-1]["rule"]
+
+        for s_port in sorted(sensitive_ports):
+            if port_in_rule(s_port, last_rule) and (cur_id, s_port) not in seen_targets:
+                seen_targets.add((cur_id, s_port))
+                clean_hops = [{k: v for k, v in h.items() if k != "rule"} for h in path]
+                findings.append(
+                    ExposurePath(
+                        target_sg=cur_id,
+                        target_name=cur_sg.name,
+                        sensitive_port=s_port,
+                        hops=clean_hops,
+                    )
+                )
+
+        if len(path) >= max_depth:
+            continue
+
+        for next_id, rule in sg_edges.get(cur_id, []):
+            next_depth = len(path) + 1
+            if next_id in visited_best and visited_best[next_id] < next_depth:
+                continue
+            if any(h["to"] == next_id for h in path):
+                continue
+            visited_best[next_id] = next_depth
+            hop = {"from": cur_id, "to": next_id, "ports": port_range_label(rule), "rule": rule}
+            queue.append((next_id, path + [hop]))
+
+    findings.sort(key=lambda f: (f.depth, f.target_sg, f.sensitive_port))
+    return findings
