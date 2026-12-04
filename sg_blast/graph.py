@@ -44,8 +44,6 @@ def find_exposure_paths(
         sensitive_ports = {22, 3389, 5432, 3306, 6379, 27017}
 
     by_id = {g.sg_id: g for g in groups}
-
-    # Build outbound SG adjacency: src_sg -> list of (dst_sg, rule)
     sg_edges: dict[str, list[tuple[str, Rule]]] = {g.sg_id: [] for g in groups}
     for g in groups:
         for rule in g.ingress:
@@ -53,7 +51,6 @@ def find_exposure_paths(
                 if src in sg_edges:
                     sg_edges[src].append((g.sg_id, rule))
 
-    # Queue entries: (current_sg_id, path_hops)
     queue: deque[tuple[str, list[dict]]] = deque()
     visited_best: dict[str, int] = {}
 
@@ -100,3 +97,23 @@ def find_exposure_paths(
 
     findings.sort(key=lambda f: (f.depth, f.target_sg, f.sensitive_port))
     return findings
+
+
+def render_mermaid(findings: list[ExposurePath]) -> str:
+    """Render exposure paths as a deduplicated Mermaid flowchart."""
+    def _node(raw: str) -> str:
+        return "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw)
+
+    lines = ["flowchart LR"]
+    edges: set[str] = set()
+    for f in findings:
+        for h in f.hops:
+            src_id = _node(h["from"])
+            dst_id = _node(h["to"])
+            edge = f'  {src_id}["{h["from"]}"] -->|"{h["ports"]}"| {dst_id}["{h["to"]}"]'
+            if edge not in edges:
+                edges.add(edge)
+                lines.append(edge)
+    if len(lines) == 1:
+        lines.append('  ok["No exposed sensitive paths"]')
+    return "\n".join(lines)
