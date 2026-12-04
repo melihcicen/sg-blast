@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from .graph import find_exposure_paths
+from .graph import find_exposure_paths, render_mermaid
 from .parser import load_target
 
 
@@ -18,14 +18,16 @@ def main(argv: list[str] | None = None) -> int:
         help="Comma-separated sensitive destination ports",
     )
     parser.add_argument("--max-depth", type=int, default=6, help="Maximum hop count to traverse (default: 6)")
-    parser.add_argument("--json", action="store_true", help="Emit structured JSON report")
+    parser.add_argument("--format", choices=["text", "json", "mermaid"], default="text", help="Output format")
+    parser.add_argument("--json", action="store_true", help="Alias for --format json")
     args = parser.parse_args(argv)
 
+    fmt = "json" if args.json else args.format
     ports = {int(p.strip()) for p in args.sensitive_ports.split(",") if p.strip().isdigit()}
     groups = load_target(Path(args.target))
     findings = find_exposure_paths(groups, entry_cidr=args.entry, sensitive_ports=ports, max_depth=args.max_depth)
 
-    if args.json:
+    if fmt == "json":
         payload = {
             "entry": args.entry,
             "groups_scanned": len(groups),
@@ -41,6 +43,8 @@ def main(argv: list[str] | None = None) -> int:
             ],
         }
         print(json.dumps(payload, indent=2))
+    elif fmt == "mermaid":
+        print(render_mermaid(findings))
     else:
         print(f"Scanned {len(groups)} security group(s) from entry {args.entry}")
         if not findings:
