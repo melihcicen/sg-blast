@@ -1,5 +1,6 @@
 """Directed Security Group reachability graph & BFS attack-path solver."""
 
+import ipaddress
 from collections import deque
 from dataclasses import dataclass
 from .parser import Rule, SecurityGroup
@@ -33,6 +34,28 @@ def port_range_label(rule: Rule) -> str:
     return f"{rule.protocol}/{rule.from_port}-{rule.to_port}"
 
 
+def entry_matches_rule_cidrs(entry_cidr: str, rule_cidrs: list[str]) -> bool:
+    if entry_cidr in rule_cidrs:
+        return True
+    try:
+        entry_net = ipaddress.ip_network(entry_cidr, strict=False)
+    except ValueError:
+        return False
+
+    for raw in rule_cidrs:
+        if entry_cidr == "0.0.0.0/0" and raw == "::/0":
+            return True
+        try:
+            rule_net = ipaddress.ip_network(raw, strict=False)
+        except ValueError:
+            continue
+        if entry_net.version != rule_net.version:
+            continue
+        if entry_net.overlaps(rule_net):
+            return True
+    return False
+
+
 def find_exposure_paths(
     groups: list[SecurityGroup],
     entry_cidr: str = "0.0.0.0/0",
@@ -56,7 +79,7 @@ def find_exposure_paths(
 
     for g in groups:
         for rule in g.ingress:
-            if entry_cidr in rule.cidrs or (entry_cidr == "0.0.0.0/0" and "::/0" in rule.cidrs):
+            if entry_matches_rule_cidrs(entry_cidr, rule.cidrs):
                 hop = {"from": entry_cidr, "to": g.sg_id, "ports": port_range_label(rule), "rule": rule}
                 queue.append((g.sg_id, [hop]))
                 visited_best[g.sg_id] = 1
