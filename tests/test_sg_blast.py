@@ -1,7 +1,7 @@
 import json
 import unittest
 from sg_blast.graph import find_exposure_paths
-from sg_blast.parser import parse_aws_json, parse_terraform_text
+from sg_blast.parser import Rule, SecurityGroup, parse_aws_json, parse_terraform_text
 
 TF_CHAIN = """
 resource "aws_security_group" "alb" {
@@ -48,8 +48,12 @@ class SgBlastTests(unittest.TestCase):
         self.assertEqual(hit.depth, 3)
 
     def test_ignores_unconnected_entry_cidr(self):
-        groups = parse_terraform_text(TF_CHAIN)
-        paths = find_exposure_paths(groups, entry_cidr="10.0.0.0/8", sensitive_ports={5432})
+        restricted = SecurityGroup(
+            sg_id="bastion",
+            name="bastion",
+            ingress=[Rule(from_port=22, to_port=22, protocol="tcp", cidrs=["198.51.100.10/32"])],
+        )
+        paths = find_exposure_paths([restricted], entry_cidr="203.0.113.0/24", sensitive_ports={22})
         self.assertEqual(paths, [])
 
     def test_parses_aws_cli_describe_security_groups_json(self):
