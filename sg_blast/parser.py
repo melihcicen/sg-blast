@@ -24,7 +24,6 @@ class SecurityGroup:
 
 
 def _extract_braced_blocks(text: str, header_re: str) -> list[tuple[re.Match, str]]:
-    """Extract balanced `{ ... }` bodies starting after `header_re` matches."""
     results = []
     for match in re.finditer(header_re, text):
         start = text.find("{", match.end() - 1)
@@ -50,7 +49,6 @@ def _parse_str_list(block: str, key: str) -> list[str]:
     if not m:
         return []
     inner = m.group(1)
-    # Match quoted CIDRs/IDs or Terraform SG references like aws_security_group.alb.id
     quoted = re.findall(r'"([^"]+)"', inner)
     refs = re.findall(r"aws_security_group\.([A-Za-z0-9_-]+)\.id", inner)
     return quoted + refs
@@ -66,9 +64,17 @@ def _parse_str(block: str, key: str, default: str = "-1") -> str:
     return m.group(1) if m else default
 
 
+def _parse_sg_ref_or_str(block: str, key: str) -> str | None:
+    m_ref = re.search(rf"\b{key}\s*=\s*aws_security_group\.([A-Za-z0-9_-]+)\.id", block)
+    if m_ref:
+        return m_ref.group(1)
+    m_str = re.search(rf'\b{key}\s*=\s*"([^"]+)"', block)
+    return m_str.group(1) if m_str else None
+
+
 def parse_terraform_text(text: str) -> list[SecurityGroup]:
-    """Parse `aws_security_group` resources from a Terraform source string."""
-    groups = []
+    """Parse `aws_security_group` and standalone rule resources from Terraform HCL."""
+    groups: dict[str, SecurityGroup] = {}
     header = r'resource\s+"aws_security_group"\s+"([A-Za-z0-9_-]+)"\s*\{'
     for match, body in _extract_braced_blocks(text, header):
         res_name = match.group(1)
@@ -95,8 +101,30 @@ def parse_terraform_text(text: str) -> list[SecurityGroup]:
                     source_sgs=_parse_str_list(rule_body, "security_groups"),
                 )
             )
-        groups.append(sg)
-    return groups
+        groups[res_name] = sg
+
+    for direction in ("ingress", "egress"):
+        r_head = rf'resource\s+"aws_vpc_security_group_{direction}_rule"\s+"([A-Za-z0-9_-]+)"\s*\{{'
+        for _, body in _extract_braced_blocks(text, r_head):
+            owner = _parse_sg_ref_or_str(body, "security_group_id")
+            if not owner or owner not in groups:
+                continue
+            cidrs = []
+            for key in ("cidr_ipv4", "cidr_ipv6"):
+                val = _parse_str(body, key, "")
+                if val:
+                    cidrs.append(val)
+            ref_sg = _parse_sg_ref_or_str(body, "referenced_security_group_id")
+            rule = Rule(
+                from_port=_parse_int(body, "from_port", 0),
+                to_port=_parse_int(body, "to_port", 65535),
+                protocol=_parse_str(body, "ip_protocol", "-1"),
+                cidrs=cidrs,
+                source_sgs=[ref_sg] if ref_sg else [],
+            )
+            getattr(groups[owner], direction).append(rule)
+
+    return list(groups.values())
 
 
 def _parse_aws_permissions(perms: list[dict]) -> list[Rule]:
@@ -113,7 +141,6 @@ def _parse_aws_permissions(perms: list[dict]) -> list[Rule]:
 
 
 def parse_aws_json(raw_json: str) -> list[SecurityGroup]:
-    """Parse output of `aws ec2 describe-security-groups`."""
     payload = json.loads(raw_json)
     items = payload.get("SecurityGroups", payload if isinstance(payload, list) else [])
     groups = []
@@ -132,7 +159,6 @@ def parse_aws_json(raw_json: str) -> list[SecurityGroup]:
 
 
 def load_target(target: Path) -> list[SecurityGroup]:
-    """Load security groups from a `.json` file, `.tf` file, or Terraform directory."""
     if target.is_file():
         text = target.read_text(encoding="utf-8")
         if target.suffix == ".json":
@@ -140,9 +166,7 @@ def load_target(target: Path) -> list[SecurityGroup]:
         return parse_terraform_text(text)
 
     if target.is_dir():
-        groups = []
-        for tf_file in sorted(target.glob("*.tf")):
-            groups.extend(parse_terraform_text(tf_file.read_text(encoding="utf-8")))
-        return groups
+        combined = "\n".join(p.read_text(encoding="utf-8") for p in sorted(target.glob("*.tf")))
+        return parse_terraform_text(combined)
 
     raise FileNotFoundError(f"target not found: {target}")
