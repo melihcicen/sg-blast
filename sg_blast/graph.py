@@ -122,8 +122,18 @@ def find_exposure_paths(
     return findings
 
 
+def find_unrestricted_egress(groups: list[SecurityGroup]) -> list[dict]:
+    """Flag security groups allowing wide all-traffic outbound egress."""
+    flagged = []
+    for g in groups:
+        for rule in g.egress:
+            if rule.protocol == "-1" and ("0.0.0.0/0" in rule.cidrs or "::/0" in rule.cidrs):
+                flagged.append({"sg_id": g.sg_id, "name": g.name, "cidrs": rule.cidrs})
+                break
+    return flagged
+
+
 def render_mermaid(findings: list[ExposurePath]) -> str:
-    """Render exposure paths as a deduplicated Mermaid flowchart."""
     def _node(raw: str) -> str:
         return "".join(ch if ch.isalnum() or ch == "_" else "_" for ch in raw)
 
