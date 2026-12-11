@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from .graph import find_exposure_paths, render_mermaid
+from .graph import find_exposure_paths, find_unrestricted_egress, render_mermaid
 from .parser import load_target
 
 
@@ -18,13 +18,25 @@ def main(argv: list[str] | None = None) -> int:
         help="Comma-separated sensitive destination ports",
     )
     parser.add_argument("--max-depth", type=int, default=6, help="Maximum hop count to traverse (default: 6)")
+    parser.add_argument("--egress", action="store_true", help="Audit unrestricted outbound egress instead of ingress")
     parser.add_argument("--format", choices=["text", "json", "mermaid"], default="text", help="Output format")
     parser.add_argument("--json", action="store_true", help="Alias for --format json")
     args = parser.parse_args(argv)
 
     fmt = "json" if args.json else args.format
-    ports = {int(p.strip()) for p in args.sensitive_ports.split(",") if p.strip().isdigit()}
     groups = load_target(Path(args.target))
+
+    if args.egress:
+        egress_hits = find_unrestricted_egress(groups)
+        if fmt == "json":
+            print(json.dumps({"groups_scanned": len(groups), "unrestricted_egress": egress_hits}, indent=2))
+        else:
+            print(f"Scanned {len(groups)} security group(s) for unrestricted egress")
+            for hit in egress_hits:
+                print(f"! {hit['sg_id']} ({hit['name']}): protocol=-1 -> {hit['cidrs']}")
+        return 1 if egress_hits else 0
+
+    ports = {int(p.strip()) for p in args.sensitive_ports.split(",") if p.strip().isdigit()}
     findings = find_exposure_paths(groups, entry_cidr=args.entry, sensitive_ports=ports, max_depth=args.max_depth)
 
     if fmt == "json":
