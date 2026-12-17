@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from .graph import find_exposure_paths, find_unrestricted_egress, render_mermaid
 from .parser import load_target
+from .sarif import to_sarif
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -19,7 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--max-depth", type=int, default=6, help="Maximum hop count to traverse (default: 6)")
     parser.add_argument("--egress", action="store_true", help="Audit unrestricted outbound egress instead of ingress")
-    parser.add_argument("--format", choices=["text", "json", "mermaid"], default="text", help="Output format")
+    parser.add_argument("--format", choices=["text", "json", "mermaid", "sarif"], default="text", help="Output format")
     parser.add_argument("--json", action="store_true", help="Alias for --format json")
     args = parser.parse_args(argv)
 
@@ -55,6 +56,8 @@ def main(argv: list[str] | None = None) -> int:
             ],
         }
         print(json.dumps(payload, indent=2))
+    elif fmt == "sarif":
+        print(json.dumps(to_sarif(findings, args.target), indent=2))
     elif fmt == "mermaid":
         print(render_mermaid(findings))
     else:

@@ -19,6 +19,12 @@ aws ec2 describe-security-groups > sgs.json
 python3 -m sg_blast.cli sgs.json --json
 ```
 
+Upload findings to GitHub code scanning:
+
+```bash
+python3 -m sg_blast.cli ./infra --format sarif > sg-blast.sarif
+```
+
 Exits `1` if any multi-hop or direct path reaches a sensitive port from `--entry`, so it can gate CI pipelines.
 
 ## Tests
