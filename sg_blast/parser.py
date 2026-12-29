@@ -45,7 +45,8 @@ def _extract_braced_blocks(text: str, header_re: str) -> list[tuple[re.Match, st
 
 
 def _parse_str_list(block: str, key: str) -> list[str]:
-    m = re.search(rf"{key}\s*=\s*\[([^\]]*)\]", block, flags=re.S)
+    # \b keeps "cidr_blocks" from matching inside "ipv6_cidr_blocks"
+    m = re.search(rf"\b{key}\s*=\s*\[([^\]]*)\]", block, flags=re.S)
     if not m:
         return []
     inner = m.group(1)
@@ -62,6 +63,11 @@ def _parse_int(block: str, key: str, default: int = -1) -> int:
 def _parse_str(block: str, key: str, default: str = "-1") -> str:
     m = re.search(rf'\b{key}\s*=\s*"([^"]+)"', block)
     return m.group(1) if m else default
+
+
+def _norm_proto(proto: str) -> str:
+    """Terraform accepts "all" as well as "-1" for every protocol."""
+    return "-1" if proto.lower() == "all" else proto
 
 
 def _parse_sg_ref_or_str(block: str, key: str) -> str | None:
@@ -86,7 +92,7 @@ def parse_terraform_text(text: str) -> list[SecurityGroup]:
                 Rule(
                     from_port=_parse_int(rule_body, "from_port", 0),
                     to_port=_parse_int(rule_body, "to_port", 65535),
-                    protocol=_parse_str(rule_body, "protocol", "-1"),
+                    protocol=_norm_proto(_parse_str(rule_body, "protocol", "-1")),
                     cidrs=_parse_str_list(rule_body, "cidr_blocks") + _parse_str_list(rule_body, "ipv6_cidr_blocks"),
                     source_sgs=_parse_str_list(rule_body, "security_groups"),
                 )
@@ -96,7 +102,7 @@ def parse_terraform_text(text: str) -> list[SecurityGroup]:
                 Rule(
                     from_port=_parse_int(rule_body, "from_port", 0),
                     to_port=_parse_int(rule_body, "to_port", 65535),
-                    protocol=_parse_str(rule_body, "protocol", "-1"),
+                    protocol=_norm_proto(_parse_str(rule_body, "protocol", "-1")),
                     cidrs=_parse_str_list(rule_body, "cidr_blocks") + _parse_str_list(rule_body, "ipv6_cidr_blocks"),
                     source_sgs=_parse_str_list(rule_body, "security_groups"),
                 )
@@ -118,11 +124,27 @@ def parse_terraform_text(text: str) -> list[SecurityGroup]:
             rule = Rule(
                 from_port=_parse_int(body, "from_port", 0),
                 to_port=_parse_int(body, "to_port", 65535),
-                protocol=_parse_str(body, "ip_protocol", "-1"),
+                protocol=_norm_proto(_parse_str(body, "ip_protocol", "-1")),
                 cidrs=cidrs,
                 source_sgs=[ref_sg] if ref_sg else [],
             )
             getattr(groups[owner], direction).append(rule)
+
+    legacy = r'resource\s+"aws_security_group_rule"\s+"([A-Za-z0-9_-]+)"\s*\{'
+    for _, body in _extract_braced_blocks(text, legacy):
+        owner = _parse_sg_ref_or_str(body, "security_group_id")
+        direction = _parse_str(body, "type", "")
+        if direction not in ("ingress", "egress") or not owner or owner not in groups:
+            continue
+        source = _parse_sg_ref_or_str(body, "source_security_group_id")
+        rule = Rule(
+            from_port=_parse_int(body, "from_port", 0),
+            to_port=_parse_int(body, "to_port", 65535),
+            protocol=_norm_proto(_parse_str(body, "protocol", "-1")),
+            cidrs=_parse_str_list(body, "cidr_blocks") + _parse_str_list(body, "ipv6_cidr_blocks"),
+            source_sgs=[source] if source else [],
+        )
+        getattr(groups[owner], direction).append(rule)
 
     return list(groups.values())
 

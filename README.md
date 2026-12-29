@@ -4,6 +4,8 @@ Zero-dependency static analyzer that maps **multi-hop lateral movement** across 
 
 Most policy linters check single security group rules in isolation (`0.0.0.0/0` on port `22`). In real environments, breaches chain across trust boundaries: public ALB (`443`) -> app tier (`8080`) -> internal admin or database (`5432`, `6379`, `22`). `sg-blast` builds the directed SG-to-SG reachability graph and finds every transitive exposure path from an entry CIDR.
 
+Terraform input can use inline `ingress`/`egress` blocks, `aws_security_group_rule`, or the newer `aws_vpc_security_group_ingress_rule` / `aws_vpc_security_group_egress_rule` resources.
+
 ## Usage
 
 Analyze a Terraform directory from `0.0.0.0/0`:
