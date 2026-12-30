@@ -110,11 +110,16 @@ def find_exposure_paths(
 
         for next_id, rule in sg_edges.get(cur_id, []):
             next_depth = len(path) + 1
-            if next_id in visited_best and visited_best[next_id] < next_depth:
-                continue
-            if any(h["to"] == next_id for h in path):
-                continue
-            visited_best[next_id] = next_depth
+            if next_id == cur_id:
+                # a group that trusts itself lets one member reach the next: allow that hop once
+                if path[-1]["from"] == cur_id:
+                    continue
+            else:
+                if next_id in visited_best and visited_best[next_id] < next_depth:
+                    continue
+                if any(h["to"] == next_id for h in path):
+                    continue
+                visited_best[next_id] = next_depth
             hop = {"from": cur_id, "to": next_id, "ports": port_range_label(rule), "rule": rule}
             queue.append((next_id, path + [hop]))
 

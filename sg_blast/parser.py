@@ -70,6 +70,10 @@ def _norm_proto(proto: str) -> str:
     return "-1" if proto.lower() == "all" else proto
 
 
+def _trusts_self(block: str) -> bool:
+    return re.search(r"\bself\s*=\s*true\b", block) is not None
+
+
 def _parse_sg_ref_or_str(block: str, key: str) -> str | None:
     m_ref = re.search(rf"\b{key}\s*=\s*aws_security_group\.([A-Za-z0-9_-]+)\.id", block)
     if m_ref:
@@ -94,7 +98,7 @@ def parse_terraform_text(text: str) -> list[SecurityGroup]:
                     to_port=_parse_int(rule_body, "to_port", 65535),
                     protocol=_norm_proto(_parse_str(rule_body, "protocol", "-1")),
                     cidrs=_parse_str_list(rule_body, "cidr_blocks") + _parse_str_list(rule_body, "ipv6_cidr_blocks"),
-                    source_sgs=_parse_str_list(rule_body, "security_groups"),
+                    source_sgs=_parse_str_list(rule_body, "security_groups") + ([res_name] if _trusts_self(rule_body) else []),
                 )
             )
         for _, rule_body in _extract_braced_blocks(body, r"\begress\s*\{"):
@@ -104,7 +108,7 @@ def parse_terraform_text(text: str) -> list[SecurityGroup]:
                     to_port=_parse_int(rule_body, "to_port", 65535),
                     protocol=_norm_proto(_parse_str(rule_body, "protocol", "-1")),
                     cidrs=_parse_str_list(rule_body, "cidr_blocks") + _parse_str_list(rule_body, "ipv6_cidr_blocks"),
-                    source_sgs=_parse_str_list(rule_body, "security_groups"),
+                    source_sgs=_parse_str_list(rule_body, "security_groups") + ([res_name] if _trusts_self(rule_body) else []),
                 )
             )
         groups[res_name] = sg
@@ -137,6 +141,8 @@ def parse_terraform_text(text: str) -> list[SecurityGroup]:
         if direction not in ("ingress", "egress") or not owner or owner not in groups:
             continue
         source = _parse_sg_ref_or_str(body, "source_security_group_id")
+        if _trusts_self(body):
+            source = owner
         rule = Rule(
             from_port=_parse_int(body, "from_port", 0),
             to_port=_parse_int(body, "to_port", 65535),
